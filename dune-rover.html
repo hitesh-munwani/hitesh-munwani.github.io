@@ -27,12 +27,13 @@ a{color:#ffc375}
 <div id="hud" hidden><div>Battery<div id="bar"><div id="fill"></div></div></div><div id="score"></div></div>
 <div id="arrow" hidden></div><div id="dist"></div>
 <div id="screen"><div id="card">
-  <h1>DUNE ROVER <small style="font-size:14px">v1.0</small></h1>
+  <h1>DUNE ROVER <small style="font-size:14px">v2.0</small></h1>
   <p id="msg">Night is coming. Collect the energy crystals before your battery dies, and stay out of the dust devils.</p>
   <p><small>Drive: WASD or arrow keys. Boost: Space. Phone: hold and drag.</small></p>
   <button id="play">Start driving</button><button id="share" class="alt" hidden>Copy my score</button>
   <p><small>Built with plain WebGL by <a href="../">Hitesh Munwani</a></small></p>
 </div></div>
+<button id="mute" style="position:fixed;right:12px;bottom:12px;z-index:5;width:auto;margin:0;padding:8px 14px;font:600 13px system-ui;color:#fff;background:rgba(20,10,30,.55);border:1px solid rgba(255,255,255,.35);border-radius:20px;cursor:pointer">Sound on</button>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -165,6 +166,11 @@ const cube = flat([
   ...quad(k(1,-1,1), k(1,-1,-1), k(1,1,-1), k(1,1,1)), ...quad(k(-1,-1,-1), k(-1,-1,1), k(-1,1,1), k(-1,1,-1)),
   ...quad(k(-1,1,1), k(1,1,1), k(1,1,-1), k(-1,1,-1)), ...quad(k(-1,-1,-1), k(1,-1,-1), k(1,-1,1), k(-1,-1,1)),
   ...quad(k(-1,-1,1), k(1,-1,1), k(1,1,1), k(-1,1,1)), ...quad(k(1,-1,-1), k(-1,-1,-1), k(-1,1,-1), k(1,1,-1))]);
+const wheelMesh = flat([...Array(20).keys()].flatMap(i => {
+  const [a, b] = [i, i + 1].map(n => [Math.cos(n / 20 * 6.2832) * .5, Math.sin(n / 20 * 6.2832) * .5]);
+  const l = p => [-.5, p[0], p[1]], r = p => [.5, p[0], p[1]];
+  return [[r([0, 0]), r(a), r(b)], [l([0, 0]), l(b), l(a)], [l(a), l(b), r(b)], [l(a), r(b), r(a)]];
+}));
 const T = [0,.5,0], B = [0,-.5,0], R = [.5,0,0], L = [-.5,0,0], F = [0,0,.5], Bk = [0,0,-.5];
 const gem = flat([[T,F,R],[T,R,Bk],[T,Bk,L],[T,L,F],[B,R,F],[B,Bk,R],[B,L,Bk],[B,F,L]]);
 
@@ -228,8 +234,65 @@ function reset() {
 }
 
 let audio = null;
+// ---------- engine sound (synthesised, no audio files) ----------
+let motor = null, muted = false;
+function buildMotor() {
+  const ac = audio, t = ac.currentTime;
+  const gain = (v = 0) => { const g = ac.createGain(); g.gain.value = v; return g; };
+  const osc = (type, f) => { const o = ac.createOscillator(); o.type = type; o.frequency.value = f; o.start(t); return o; };
+  const filter = (type, f, q = 1) => { const b = ac.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
+  const noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), data = noise.getChannelData(0);
+  for (let i = 0, brown = 0; i < data.length; i++) { brown = (brown + .08 * (Math.random() * 2 - 1)) / 1.02; data[i] = brown * 2.5; }
+  const loop = () => { const s = ac.createBufferSource(); s.buffer = noise; s.loop = true; s.start(t); return s; };
+
+  const master = gain(); master.connect(ac.destination);
+  // cylinders: three detuned tones, roughened and then muffled like an exhaust pipe
+  const shaper = ac.createWaveShaper();
+  shaper.curve = Float32Array.from({ length: 512 }, (_, i) => Math.tanh((i / 255.5 - 1) * 2.5));
+  const muffler = filter('lowpass', 300, 2), body = gain(.5), chug = gain(.7);
+  const tones = [['sawtooth', 1, .5], ['square', .5, .35], ['sawtooth', 1.51, .2]].map(([type, ratio, level]) => {
+    const o = osc(type, 45 * ratio), g = gain(level); o.connect(g).connect(shaper); return { o, ratio };
+  });
+  shaper.connect(muffler).connect(chug).connect(body).connect(master);
+  // uneven firing pulses, which is what makes it sound like an engine and not a hum
+  const pulse = osc('sawtooth', 22), depth = gain(.3); pulse.connect(depth).connect(chug.gain);
+  const exhaust = filter('bandpass', 120, .8), exhaustLevel = gain(.3); loop().connect(exhaust).connect(exhaustLevel).connect(chug);
+  // tyres crunching over sand
+  const sandBand = filter('bandpass', 1400, .6), sandLevel = gain(); loop().connect(sandBand).connect(sandLevel).connect(master);
+  const grit = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), bits = grit.getChannelData(0);
+  for (let i = 0; i < bits.length; i += 40 + Math.random() * 500 | 0) {
+    const loud = Math.random() ** 2, len = 30 + Math.random() * 220 | 0;
+    for (let j = 0; j < len && i + j < bits.length; j++) bits[i + j] += (Math.random() * 2 - 1) * loud * (1 - j / len) ** 2;
+  }
+  const crunch = ac.createBufferSource(), crunchLevel = gain(); crunch.buffer = grit; crunch.loop = true;
+  crunch.connect(filter('highpass', 500)).connect(filter('lowpass', 4200)).connect(crunchLevel).connect(master); crunch.start(t);
+  motor = { master, muffler, tones, pulse, exhaust, sandLevel, crunch, crunchLevel, rpm: 0 };
+}
+function drive(dt, gas, boost) {
+  if (!motor) return;
+  const t = audio.currentTime, speed = Math.abs(rover.speed), on = state === 'play' && !muted;
+  // three gears: revs climb, drop at each change, then climb again
+  const gear = speed < 4 ? 0 : speed < 8.5 ? 1 : 2, low = [0, 4, 8.5][gear], high = [4, 8.5, 15][gear];
+  const target = .08 + gear * .12 + (speed - low) / (high - low) * .55 + (gas ? .12 : 0) + (boost ? .15 : 0);
+  motor.rpm += (Math.min(1.1, target) - motor.rpm) * Math.min(1, dt * 7);
+  const f = 38 + motor.rpm * 105 + Math.random() * 1.5, load = Math.abs(gas);
+  for (const { o, ratio } of motor.tones) o.frequency.setTargetAtTime(f * ratio, t, .03);
+  motor.pulse.frequency.setTargetAtTime(f / 2, t, .03);
+  motor.muffler.frequency.setTargetAtTime(220 + motor.rpm * 700 + load * 350, t, .06);
+  motor.exhaust.frequency.setTargetAtTime(f * 2.5, t, .05);
+  const roll = Math.min(1, speed / 12), slide = Math.abs(rover.steer) * roll; // turning hard throws more sand
+  motor.sandLevel.gain.setTargetAtTime(roll * .14 + slide * .3, t, .08);
+  motor.crunch.playbackRate.setTargetAtTime(.45 + speed / 9, t, .08);
+  motor.crunchLevel.gain.setTargetAtTime(Math.min(1.1, roll * .75 + slide * .6), t, .06);
+  motor.master.gain.setTargetAtTime(on ? .22 + load * .11 + (boost ? .08 : 0) : 0, t, on ? .08 : .15);
+}
+function setMuted(value) {
+  muted = value;
+  $('mute').textContent = muted ? 'Sound off' : 'Sound on';
+}
+
 function tone(freq, length, type = 'sine', volume = .12) {
-  if (!audio) return;
+  if (!audio || muted) return;
   const o = audio.createOscillator(), g = audio.createGain();
   o.type = type; o.frequency.value = freq;
   g.gain.setValueAtTime(volume, audio.currentTime);
@@ -239,6 +302,7 @@ function tone(freq, length, type = 'sine', volume = .12) {
 
 function start() {
   audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume(); if (!motor) buildMotor();
   reset(); state = 'play';
   $('screen').hidden = true; $('hud').hidden = $('arrow').hidden = false;
 }
@@ -256,6 +320,9 @@ addEventListener('keydown', e => {
   const key = e.key.toLowerCase();
   if (/^(arrow(up|down|left|right)|[wasd]| )$/.test(key)) { keys.add(key); e.preventDefault(); }
 });
+addEventListener('keydown', e => { if (e.key.toLowerCase() === 'm') setMuted(!muted); });
+$('mute').onclick = () => { $('mute').blur(); setMuted(!muted); };
+document.addEventListener('visibilitychange', () => audio && (document.hidden ? audio.suspend() : audio.resume()));
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
 addEventListener('blur', () => { keys.clear(); drag = null; });
 canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; canvas.setPointerCapture(e.pointerId); });
@@ -278,12 +345,14 @@ function update(dt) {
     played += dt;
   } else if (state === 'menu') { gas = .7; turn = .25 + Math.sin(clock * .4) * .5; }
 
+  drive(dt, gas, boost);
   const top = boost ? 15 : 9;
   rover.speed += (gas * top - rover.speed) * Math.min(1, dt * 1.8);
   rover.steer += (turn - rover.steer) * Math.min(1, dt * 8);
   rover.head += rover.steer * dt * 2.1 * Math.max(-1, Math.min(1, rover.speed / 4));
   const fx = Math.sin(rover.head), fz = Math.cos(rover.head);
   rover.x += fx * rover.speed * dt; rover.z += fz * rover.speed * dt;
+  rover.spin = ((rover.spin || 0) + rover.speed * dt / .34) % 6.2832;
   if (Math.abs(rover.speed) > .4)
     for (const side of [-.62, .62]) press(rover.x + fz * side - fx * .6, rover.z - fx * side - fz * .6, .42);
   if (Math.abs(rover.speed) > 3 && Math.random() < dt * 30 * Math.abs(rover.speed) / 9)
@@ -400,10 +469,19 @@ function render(dt) {
   part(cube, 0, 1.25, -.5, .05, .55, .05, [.2, .2, .22]);
   part(gem, 0, 1.6, -.5, .2, .2, .2, [.4, 1, 1], 1);
   for (const x of [-.34, .34]) part(cube, x, .58, .92, .2, .12, .06, [1, .93, .65], 1);
+  // round tyres with tread blocks and spokes, rolling with the distance driven
   for (const x of [-.68, .68]) for (const z of [-.6, .65]) {
-    const steer = z > 0 ? rotY(rover.steer * .5) : null;
-    part(cube, x, .28, z, .28, .56, .56, [.09, .08, .09], 0, steer);
-    part(cube, x * 1.22, .28, z, .05, .2, .2, [.8, .8, .82], 0, steer);
+    const hub = mul(body, mul(move(x, .32, z), mul(rotY(z > 0 ? rover.steer * .5 : 0), rotX(rover.spin || 0))));
+    const out = Math.sign(x), black = [.07, .065, .075];
+    draw(wheelMesh, mul(hub, size(.3, .64, .64)), black);
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * 6.2832;
+      draw(cube, mul(hub, mul(move(0, Math.cos(a) * .325, Math.sin(a) * .325), mul(rotX(a), size(.34, .06, .09)))), [.13, .12, .13]);
+    }
+    draw(wheelMesh, mul(hub, mul(move(out * .14, 0, 0), size(.05, .38, .38))), [.55, .56, .6]);
+    for (let i = 0; i < 3; i++)
+      draw(cube, mul(hub, mul(move(out * .17, 0, 0), mul(rotX(i * 1.0472), size(.02, .34, .05)))), [.85, .86, .9]);
+    draw(wheelMesh, mul(hub, mul(move(out * .18, 0, 0), size(.04, .1, .1))), [.2, .2, .22]);
   }
   for (const c of crystals) {
     const y = height(c.x, c.z) + 1.2 + Math.sin(clock * 2 + c.x) * .25;
