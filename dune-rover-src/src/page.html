@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Dune Rover | a 3D desert game by Hitesh Munwani</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:#17110c;color:#f6f1e8;font:15px/1.5 "Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+[hidden]{display:none!important}
+#c{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible{outline:2px solid #ff8a4c;outline-offset:2px}
+#screen{position:fixed;inset:0;display:flex;align-items:flex-end;padding:clamp(20px,5vw,64px);background:linear-gradient(75deg,rgba(14,9,5,.82),rgba(14,9,5,.28) 55%,rgba(14,9,5,0))}
+#card{max-width:430px}
+h1{font-size:clamp(40px,7vw,68px);line-height:.98;font-weight:700;letter-spacing:-.025em;margin-bottom:14px}
+#msg{max-width:38ch;color:#e6dccd}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0}
+.main,.alt{padding:11px 22px;border-radius:6px;font-weight:600}
+.main{background:#e2571b;color:#fff}.main:hover{background:#f0672a}
+.alt{background:rgba(255,255,255,.12)}.alt:hover{background:rgba(255,255,255,.22)}
+.set{display:flex;flex-wrap:wrap;gap:8px 20px;margin-bottom:16px}
+.set button{padding:4px 0;border-bottom:1px solid rgba(255,255,255,.35)}.set b{font-weight:600;color:#ffb98f}
+.keys{font-size:13px;color:#cfc3b2;max-width:46ch}
+#track{height:3px;background:rgba(255,255,255,.2);margin-top:14px;width:min(320px,70vw)}#bar{height:100%;width:0;background:#e2571b}
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.65)}
+#top{position:absolute;left:22px;top:16px;font-variant-numeric:tabular-nums}#clock{font-size:28px;font-weight:600;line-height:1.1}
+#tools{position:absolute;right:18px;top:14px;display:flex;gap:8px;pointer-events:auto}#tools button{padding:6px 12px;border-radius:6px;background:rgba(18,12,8,.45);font-size:13px}
+#dash{position:absolute;right:24px;bottom:20px;text-align:right;font-variant-numeric:tabular-nums}#kmh{font-size:62px;font-weight:600;line-height:.9;letter-spacing:-.03em}
+#rail{width:168px;height:4px;background:rgba(255,255,255,.25);margin:8px 0 4px auto}#rev{height:100%;background:#fff}
+#mini{position:absolute;left:20px;bottom:20px;width:176px;height:176px;border-radius:50%;pointer-events:auto;cursor:pointer}
+#goal{position:absolute;left:0;top:0;text-align:center;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.15}#goalicon{color:#ff7a3c;font-size:17px}
+#say{position:absolute;left:0;right:0;top:15%;text-align:center;font-size:22px;font-weight:600;opacity:0;transition:opacity .35s}
+#mapview{position:fixed;inset:0;display:grid;place-items:center;background:rgba(14,9,5,.72);width:100%}#big{width:min(88vmin,860px);height:min(88vmin,860px);border-radius:6px}
+#pads{position:fixed;inset:auto 0 0 0;height:0}#pads button{position:absolute;bottom:calc(22px + env(safe-area-inset-bottom));width:74px;height:74px;border-radius:50%;background:rgba(18,12,8,.42);border:2px solid rgba(255,255,255,.5);font-size:24px;touch-action:none}
+@media (pointer:coarse){#mini{bottom:auto;top:78px;left:14px;width:112px;height:112px}#dash{bottom:118px;right:20px}#kmh{font-size:44px}.keys{display:none}}
+@media (max-width:560px){#tools button{padding:6px 9px;font-size:12px}#clock{font-size:22px}#top{left:14px}#tools{right:10px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" hidden>
+  <div id="top"><div id="clock"></div><div id="count"></div></div>
+  <div id="goal"><div id="goaltext"></div><div id="goalicon"></div></div>
+  <div id="say" role="status"></div>
+  <canvas id="mini" width="352" height="352" role="button" aria-label="Open the map"></canvas>
+  <div id="tools"><button id="bmap">Map</button><button id="bview">Camera</button><button id="breset">Recover</button></div>
+  <div id="dash"><div><span id="kmh">0</span> km/h</div><div id="rail"><div id="rev"></div></div><div>Gear <span id="gear">N</span></div></div>
+</div>
+<div id="pads" hidden><button data-pad="left" style="left:18px" aria-label="Steer left">◀</button><button data-pad="right" style="left:106px" aria-label="Steer right">▶</button><button data-pad="brake" style="right:106px" aria-label="Brake and reverse">▼</button><button data-pad="gas" style="right:18px" aria-label="Accelerate">▲</button></div>
+<button id="mapview" hidden aria-label="Close the map"><canvas id="big"></canvas></button>
+<div id="screen"><div id="card">
+  <h1 id="title">Dune Rover</h1>
+  <div id="loading"><p id="load">Loading</p><div id="track"><div id="bar"></div></div></div>
+  <div id="menu" hidden>
+    <p id="msg">Eleven checkpoints across dunes, a river ford and the foot of the mountains. Follow the marker, or just go exploring.</p>
+    <div class="row"><button id="go" class="main" hidden>Continue</button><button id="rally" class="main">Start rally</button><button id="free" class="alt">Free drive</button></div>
+    <div class="set"><button id="bcar">Car: <b id="car"></b></button><button id="btime">Time: <b id="time"></b></button><button id="bsound">Sound: <b id="sound">On</b></button></div>
+    <p class="keys">Drive with WASD or the arrow keys. Space is the handbrake. M map, V camera, C car, T time of day, R recover, N sound, Esc pause. Drag to look around.</p>
+  </div>
+</div></div>
+<script type="module">/*GAME*/</script>
+</body>
+</html>
